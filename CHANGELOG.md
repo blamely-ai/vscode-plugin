@@ -2,6 +2,14 @@
 
 Notable changes to **Blamely** follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This extension uses [semantic versioning](https://semver.org/).
 
+## [1.8.8] - 2026-12-21
+
+### Fixed
+
+This release brings the fix from Blamely CLI 1.8.8, which does the attribution this extension displays:
+
+- **The Windows setup finishes setting up Blamely again.** The setup showed `Internal error: Unknown constant "userprofile"` and skipped its last step, so the background agent, git hooks, AI-tool hooks and editor plugins were never set up and nothing was recorded. The setup now completes this step.
+
 ## [1.8.7] - 2026-11-17
 
 ### Fixed
