@@ -100,4 +100,48 @@ describe('WorkingLogTracker replay suppression', () => {
         tracker.resetDocument('file:///nonexistent');
         tracker.dispose();
     });
+
+    // The same case at the level the editor drives: a rejection folded as a human
+    // edit, then an undo. The tracker has no repo here, so it seeds from the
+    // pre-edit text alone.
+    it('an undo restores authorship through onHistoryReplay', async () => {
+        const tracker = new WorkingLogTracker();
+        const doc = fakeDoc('/nonexistent-blamely-test/undo.ts', /* isDirty */ true);
+        const key = doc.uri.toString();
+        const ai = { author: 'ai' as const, tool: 'copilot', gen_type: 'chat' };
+        const base = 'a\n';
+        const withAi = 'a\nai1\nai2\nai3\n';
+        const rejected = 'a\nai1\n';
+
+        tracker.onEdit(doc, base, withAi, ai);
+        tracker.onEdit(doc, withAi, rejected, humanAuthor());
+        tracker.onHistoryReplay(doc, rejected, withAi);
+
+        const st = (tracker as any).docs.get(key);
+        await st.seeding;
+        const authors = (st.ft.current().lines as any[]).flatMap((r) =>
+            Array.from({ length: r.end - r.start + 1 }, () => r.author));
+        assert.deepEqual(authors.slice(1), ['ai', 'ai', 'ai'], 'the lines the undo brought back are still the AI\'s');
+        assert.equal(st.ft.content(), withAi);
+        tracker.dispose();
+    });
+
+    it('an undo back to the saved content (a clean buffer) is still a restore, not a reload', async () => {
+        const tracker = new WorkingLogTracker();
+        const dirty = fakeDoc('/nonexistent-blamely-test/clean.ts', true);
+        const key = dirty.uri.toString();
+        const ai = { author: 'ai' as const, tool: 'copilot', gen_type: 'chat' };
+        tracker.onEdit(dirty, 'a\n', 'a\nai1\n', ai);
+        tracker.onEdit(dirty, 'a\nai1\n', 'a\n', humanAuthor());
+        // The undo lands on the content last saved, so VS Code reports the buffer clean.
+        const clean = fakeDoc('/nonexistent-blamely-test/clean.ts', false);
+        tracker.onHistoryReplay(clean, 'a\n', 'a\nai1\n');
+
+        const st = (tracker as any).docs.get(key);
+        assert.ok(st, 'the document must stay tracked');
+        await st.seeding;
+        assert.equal(st.ft.content(), 'a\nai1\n');
+        assert.equal((st.ft.current().lines as any[]).find((r) => r.start <= 2 && r.end >= 2).author, 'ai');
+        tracker.dispose();
+    });
 });

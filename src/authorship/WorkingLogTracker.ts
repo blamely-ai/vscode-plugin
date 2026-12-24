@@ -40,9 +40,9 @@ interface DocState {
     // undefined until the on-disk working log has been loaded (the async seed).
     ft?: FileTracker;
     fsPath: string;
-    // Edits observed before the seed completes, replayed onto the seeded tracker
-    // in order. Empty once seeded.
-    pending: Array<{ next: string; author: Author }>;
+    // Changes observed before the seed completes, applied to the seeded tracker
+    // in order. Empty once seeded. One without an author is an undo/redo.
+    pending: Array<{ next: string; author?: Author }>;
     seeding?: Promise<void>;
     flushTimer?: ReturnType<typeof setTimeout>;
 }
@@ -178,6 +178,45 @@ export class WorkingLogTracker implements vscode.Disposable {
     }
 
     /**
+     * onHistoryReplay handles an undo or redo: the document went back (or forward)
+     * to content it held before, so the tracker reinstates the authorship that
+     * content had (FileTracker.restore) instead of attributing it to anyone anew.
+     * prevText is the content before the undo, used as the baseline if this is the
+     * first the tracker sees of the document.
+     *
+     * Unlike onEdit, a clean buffer is not read as an external reload here: undoing
+     * back to the saved content leaves the document clean, and that is exactly a
+     * state to restore.
+     */
+    onHistoryReplay(doc: vscode.TextDocument, prevText: string, newText: string): void {
+        if (!attributionV2Enabled() || doc.uri.scheme !== 'file' || newText === prevText) {
+            return;
+        }
+        const key = doc.uri.toString();
+        if (gitOpState.isActive()) {
+            this.resetDocument(key);
+            return;
+        }
+        let st = this.docs.get(key);
+        if (!st) {
+            st = { fsPath: doc.uri.fsPath, pending: [] };
+            this.docs.set(key, st);
+            st.seeding = this.seed(key, prevText);
+        }
+        if (!st.ft) {
+            st.pending.push({ next: newText });
+        } else {
+            st.ft.restore(newText);
+        }
+        // Persist it: the gutter reads the on-disk log, and a log that describes
+        // the pre-undo content leaves the restored lines unaccounted for there.
+        if (st.flushTimer) {
+            clearTimeout(st.flushTimer);
+        }
+        st.flushTimer = setTimeout(() => void this.flush(key), FLUSH_DEBOUNCE_MS);
+    }
+
+    /**
      * seed builds the document's FileTracker from the on-disk working log + baseline
      * (written by the CLI/daemon for edits this editor never saw, e.g. an agent Write),
      * then replays any edits queued while the load was in flight. firstPrev is the
@@ -213,7 +252,11 @@ export class WorkingLogTracker implements vscode.Disposable {
         }
         st.ft = new FileTracker(baseline, priorLog);
         for (const e of st.pending) {
-            st.ft.applyEdit(e.next, e.author);
+            if (e.author) {
+                st.ft.applyEdit(e.next, e.author);
+            } else {
+                st.ft.restore(e.next);
+            }
         }
         st.pending = [];
     }
