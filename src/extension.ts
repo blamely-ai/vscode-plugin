@@ -206,6 +206,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         disposables.push(tracker);
         completionDetector.onEditObserved = (doc, prev, next, author) =>
             tracker.onEdit(doc, prev, next, author);
+        completionDetector.onHistoryReplayed = (doc, prev, next) =>
+            tracker.onHistoryReplay(doc, prev, next);
         completionDetector.register();
         disposables.push(completionDetector);
     }

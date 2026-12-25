@@ -2,6 +2,13 @@
 
 Notable changes to **Blamely** follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This extension uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Undo no longer turns AI code into yours.** When you rejected part of a change Copilot made and then pressed Undo, the lines that came back were shown as written by you, with the AI lines around them still marked AI. The same happened to any AI line you changed and then restored with Undo. Undo and redo now bring a line back with the author it had before.
+- **The Changes panel no longer says "offline" while Blamely is running.** The badge next to "Changes" was never updated, so it showed "offline" on every machine, whatever state the background agent was in. It now shows the same state as the lamp in the status bar.
+
 ## [1.8.8] - 2026-12-21
 
 ### Fixed
