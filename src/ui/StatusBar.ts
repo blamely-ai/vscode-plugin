@@ -62,6 +62,8 @@ export class StatusBar implements vscode.Disposable {
         } else if (++this.consecutiveFailures >= StatusBar.FAILURE_THRESHOLD) {
             this.daemonAlive = false;
         }
+        // The Changes panel shows this same answer (a no-op unless it changed).
+        this.cliData.setDaemonStatus({ running: this.daemonAlive });
         void this.render();
     }
 

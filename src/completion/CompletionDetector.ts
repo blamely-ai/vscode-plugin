@@ -72,6 +72,10 @@ export class CompletionDetector implements vscode.Disposable {
     // text as the baseline. Left unset → no-op (v2 fully disabled).
     onEditObserved?: (doc: vscode.TextDocument, prevText: string, newText: string, author: Author) => void;
 
+    // Attribution v2: called for an undo or redo instead of onEditObserved. Such a
+    // change writes nothing new; it puts back content the document held before.
+    onHistoryReplayed?: (doc: vscode.TextDocument, prevText: string, newText: string) => void;
+
     // Per-document text snapshot taken BEFORE the current change, keyed by
     // uri.toString(). Used to diff old↔new and record only the lines that
     // actually changed — so a chat "apply" that rewrites a 124-line file but
@@ -220,22 +224,37 @@ export class CompletionDetector implements vscode.Disposable {
     }
 
     private async onChange(e: vscode.TextDocumentChangeEvent): Promise<void> {
-        if (
-            e.reason === vscode.TextDocumentChangeReason.Undo ||
-            e.reason === vscode.TextDocumentChangeReason.Redo
-        ) {
-            return;
-        }
         const doc = e.document;
         if (doc.uri.scheme !== 'file') return;
 
         // Snapshot old↔new for range narrowing, and keep the shadow current for
         // the NEXT change regardless of whether we record this one (otherwise
-        // the baseline drifts and later diffs over-attribute).
+        // the baseline drifts and later diffs over-attribute). That includes an
+        // undo: it used to return before this point, so the change after it was
+        // diffed against the pre-undo text.
         const uriStr = doc.uri.toString();
         const newText = doc.getText();
         const prevText = this.docShadows.get(uriStr);
         this.docShadows.set(uriStr, newText);
+
+        // Undo/redo replays history. It is nobody's fresh authorship, so it is
+        // never classified or recorded as an edit; the working-log tracker is
+        // told so it can put back the authorship the restored content had.
+        if (
+            e.reason === vscode.TextDocumentChangeReason.Undo ||
+            e.reason === vscode.TextDocumentChangeReason.Redo
+        ) {
+            // No shadow means this document was never seen before the undo, so
+            // there is no earlier state to go back to.
+            if (e.contentChanges.length > 0 && prevText !== undefined) {
+                if (this.debugEnabled()) {
+                    const kind = e.reason === vscode.TextDocumentChangeReason.Undo ? 'undo' : 'redo';
+                    Logger.info(`${kind}: ${path.basename(doc.uri.fsPath)} (${e.contentChanges.length} change(s), dirty=${doc.isDirty})`);
+                }
+                this.onHistoryReplayed?.(doc, prevText, newText);
+            }
+            return;
+        }
 
         if (e.contentChanges.length === 0) return;
 

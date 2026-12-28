@@ -6,7 +6,6 @@ import { BlameMap, LineBlame, DETECTING_TTL_MS } from '../blame/BlameMap';
 import { loadEditsForRepo } from './SqliteReader';
 import { getRepoId } from './repoId';
 import { checkoutGitDir } from '../git/GitPaths';
-import { checkCliHealth } from './CliHealth';
 import { CliEditRow, DaemonStatus } from './types';
 import * as GitUtils from '../git/GitUtils';
 import { attributionV2Enabled } from '../authorship/WorkingLogTracker';
@@ -896,6 +895,22 @@ export class CliDataService implements vscode.Disposable {
         return this.lastDaemonStatus;
     }
 
+    /** Reports whether the daemon answers. The status bar's /health heartbeat is
+     *  the one thing that asks, and it tells this service, so the Changes panel's
+     *  badge and the status-bar lamp cannot disagree. Listeners are notified only
+     *  when the answer changes.
+     *
+     *  This used to be probed here, from the v1 refresh alone. With Attribution v2
+     *  on — the default — that code never ran, the value stayed at its initial
+     *  `running: false`, and the panel said "offline" next to a healthy daemon. */
+    setDaemonStatus(status: DaemonStatus): void {
+        if (status.running === this.lastDaemonStatus.running && status.port === this.lastDaemonStatus.port) {
+            return;
+        }
+        this.lastDaemonStatus = status;
+        this.notify();
+    }
+
     async start(): Promise<void> {
         // Initial load when the IDE opens (git index / daemon / SQLite may not be ready yet).
         await this.refresh();
@@ -1326,8 +1341,6 @@ export class CliDataService implements vscode.Disposable {
             }
             this._repoRoot = repoRoots[0];
 
-            void this.checkDaemonHealth();
-
             const merged = new Map<string, LineBlame[]>();
             let anyUncommittedWork = false;
             let anyReadFailure = false;
@@ -1538,11 +1551,6 @@ export class CliDataService implements vscode.Disposable {
                 // read-only or disposed — refresh will use buffer-less git state
             }
         }
-    }
-
-    private async checkDaemonHealth(): Promise<void> {
-        const health = await checkCliHealth();
-        this.lastDaemonStatus = health.daemon ?? { running: false };
     }
 
     private notify(): void {

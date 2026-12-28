@@ -66,4 +66,77 @@ describe('Attribution v2 FileTracker (TS)', () => {
         t.applyEdit('a1\na2\npasted\na3\n', humanAuthor(), 1);
         assert.deepEqual(types(t.current(), 4), ['human', 'human', 'human', 'human']);
     });
+
+    // ── Undo / redo ──────────────────────────────────────────────────────────
+    // Reported case: Copilot wrote a block, the user rejected part of a later change
+    // and pressed Undo, and the lines the undo brought back showed as Human.
+
+    const base = 'function a() {\n}\n';
+    const withAi = 'function a() {\n  const x = compute();\n  if (x) {\n    log(x);\n  }\n\n  return x;\n}\n';
+    const rejected = 'function a() {\n  const x = compute();\n  return x;\n}\n';
+
+    it('an undo puts back the authorship the restored content had', () => {
+        const t = new FileTracker(base, null);
+        t.applyEdit(withAi, ai, 1);
+        const before = types(t.current(), 8);
+        t.applyEdit(rejected, humanAuthor(), 2); // the rejection: lines removed, no AI signal
+        t.markFlushed();
+
+        assert.equal(t.restore(withAi, 3), true, 'the pre-rejection content is a state the tracker has seen');
+        assert.deepEqual(types(t.current(), 8), before, 'undo must restore the lines exactly as they were attributed');
+        assert.equal(t.content(), withAi);
+        assert.ok(t.isDirty(), 'the restored log has to reach the disk');
+    });
+
+    it('the change after an undo is diffed against the restored content, not the pre-undo one', () => {
+        const t = new FileTracker(base, null);
+        t.applyEdit(withAi, ai, 1);
+        const before = types(t.current(), 8);
+        t.applyEdit(rejected, humanAuthor(), 2);
+        t.restore(withAi, 3);
+        t.applyEdit(withAi + '// note\n', humanAuthor(), 4); // the human then types a line
+
+        // Before restore() existed the undo was skipped, this edit was diffed
+        // against `rejected`, and lines 3-6 came out Human.
+        assert.deepEqual(types(t.current(), 9), [...before, 'human']);
+    });
+
+    it('a redo goes forward the same way', () => {
+        const t = new FileTracker(base, null);
+        t.applyEdit(withAi, ai, 1);
+        t.applyEdit(rejected, humanAuthor(), 2);
+        const afterReject = types(t.current(), 4);
+        t.restore(withAi, 3);   // undo
+        assert.equal(t.restore(rejected, 4), true); // redo
+        assert.deepEqual(types(t.current(), 4), afterReject);
+    });
+
+    it('an undo back to the content the tracker started from restores the prior log', () => {
+        // Seeded from disk: an agent wrote line 2 (the CLI recorded it).
+        const prior: WorkingLog = {
+            schema: 'blamely/working-log/1',
+            lines: [
+                { start: 1, end: 1, author: 'human' },
+                { start: 2, end: 2, author: 'ai', tool: 'copilot', gen_type: 'chat' },
+            ],
+        } as WorkingLog;
+        const t = new FileTracker('h1\nagent2\n', prior);
+        t.applyEdit('h1\n', humanAuthor(), 1);           // line 2 removed
+        assert.equal(t.restore('h1\nagent2\n', 2), true); // undo
+        assert.deepEqual(types(t.current(), 2), ['human', 'ai']);
+    });
+
+    it('content the tracker never saw is folded as Human', () => {
+        const t = new FileTracker('a\n', null);
+        t.applyEdit('a\nb\n', ai, 1);
+        // An undo that reaches back past the tracker: this text was never observed.
+        assert.equal(t.restore('a\nb\nolder line\n', 2), false);
+        assert.deepEqual(types(t.current(), 3), ['human', 'ai', 'human']);
+    });
+
+    it('restoring the current content is a no-op', () => {
+        const t = new FileTracker('a\n', null);
+        assert.equal(t.restore('a\n'), true);
+        assert.ok(!t.isDirty());
+    });
 });
