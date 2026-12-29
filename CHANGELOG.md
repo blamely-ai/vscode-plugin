@@ -2,7 +2,7 @@
 
 Notable changes to **Blamely** follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This extension uses [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.8.9] - 2026-12-29
 
 ### Fixed
 
